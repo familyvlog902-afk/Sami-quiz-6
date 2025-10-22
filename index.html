@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flag Quiz + Withdraw</title>
+
+<!-- Monetag SDK -->
+<script src='//libtl.com/sdk.js' data-zone='10034146' data-sdk='show_10034146'></script>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+
+<style>
+body { font-family:'Noto Sans Bengali',sans-serif; background:linear-gradient(135deg,#005f73,#0a9396); color:#fff; text-align:center; padding:20px;}
+.box { background:#ffffff15; border-radius:15px; padding:20px; box-shadow:0 0 10px #0005; max-width:400px; margin:auto;}
+input, select { width:90%; padding:10px; margin:10px 0; border-radius:8px; border:none;}
+button { padding:10px 20px; border-radius:8px; border:none; cursor:pointer; font-weight:bold;}
+#rewardButton { display:none; margin:10px auto; padding:10px 20px; background:#ffb703; color:#000;}
+#rewardButton:hover { background:#faa307;}
+.option { display:block; background:#001219; margin:10px auto; padding:10px; border-radius:8px; cursor:pointer; width:90%; transition:0.3s;}
+.option:hover { background:#005f73;}
+#scoreBox span { cursor:pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<!-- Login / Registration -->
+<div id="loginBox" class="box">
+<h2>রেজিস্ট্রেশন / লগ ইন</h2>
+<input type="text" id="name" placeholder="নাম"><br>
+<input type="email" id="email" placeholder="Gmail"><br>
+<input type="password" id="password" placeholder="পাসওয়ার্ড"><br>
+<button onclick="registerUser()">নতুন একাউন্ট তৈরি করুন</button>
+<button onclick="loginUser()">লগ ইন</button>
+</div>
+
+<!-- Quiz Box -->
+<div id="quizBox" class="box" style="display:none;">
+<h2>🌍 দেশ চিনো কুইজ</h2>
+<img id="flag" src="" alt="Flag" style="width:180px;height:120px;border-radius:10px;"><br>
+<div id="options"></div>
+<button id="rewardButton" onclick="claimReward()">🎁 ৮০ পয়েন্ট পেতে ক্লিক করুন</button>
+<div id="scoreBox">স্কোর: <span id="score" onclick="goToWithdraw()">0</span></div>
+</div>
+
+<!-- Withdraw Page -->
+<div id="withdrawBox" class="box" style="display:none;">
+<h2>💰 Withdraw</h2>
+<p>আপনার স্কোর: <span id="currentPoints">0</span></p>
+<p>নোট: ১০০ পয়েন্ট = ১ টাকা। বিকাশ/নগদ: সর্বনিম্ন ২০০ টাকা, রিচার্জ: সর্বনিম্ন ৫০ টাকা।</p>
+<select id="method">
+<option value="">--পেমেন্ট মেথড নির্বাচন করুন--</option>
+<option value="bKash">বিকাশ</option>
+<option value="Nagad">নগদ</option>
+<option value="Recharge">রিচার্জ</option>
+</select><br>
+<input type="number" id="amount" placeholder="এমাউন্ট (টাকা)"><br>
+<input type="text" id="phone" placeholder="ফোন নাম্বার"><br>
+<button onclick="submitWithdraw()">Withdraw করুন</button>
+<button onclick="backToQuiz()">Back</button>
+</div>
+
+<script>
+// Firebase Config
+const firebaseConfig = {
+  apiKey:"AIzaSyAV1lF_e7AIdZ7Nke85Mbq0uWU-DuLqNAo",
+  authDomain:"samivaiearning.firebaseapp.com",
+  databaseURL:"https://samivaiearning-default-rtdb.firebaseio.com",
+  projectId:"samivaiearning",
+  storageBucket:"samivaiearning.firebasestorage.app",
+  messagingSenderId:"787867435307",
+  appId:"1:787867435307:web:2f96167b2f06a85c6f856e"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const auth = firebase.auth();
+
+// Variables
+let currentIndex=0, score=0, adCounter=0, rewardReady=false;
+let currentUserId=null;
+
+// Quiz Data
+const quizData=[
+{flag:"https://flagcdn.com/w320/us.png", correct:"United States", options:["Canada","United States","Australia","UK"]},
+{flag:"https://flagcdn.com/w320/bd.png", correct:"Bangladesh", options:["Pakistan","India","Bangladesh","Nepal"]},
+{flag:"https://flagcdn.com/w320/in.png", correct:"India", options:["India","Sri Lanka","Nepal","Thailand"]},
+{flag:"https://flagcdn.com/w320/ca.png", correct:"Canada", options:["USA","UK","Canada","France"]},
+{flag:"https://flagcdn.com/w320/fr.png", correct:"France", options:["France","Italy","Spain","Germany"]},
+{flag:"https://flagcdn.com/w320/gb.png", correct:"United Kingdom", options:["Ireland","United Kingdom","Scotland","Wales"]},
+{flag:"https://flagcdn.com/w320/jp.png", correct:"Japan", options:["China","Japan","Korea","Taiwan"]},
+{flag:"https://flagcdn.com/w320/kr.png", correct:"South Korea", options:["North Korea","South Korea","Japan","Vietnam"]},
+{flag:"https://flagcdn.com/w320/de.png", correct:"Germany", options:["Belgium","Netherlands","Germany","Poland"]},
+{flag:"https://flagcdn.com/w320/it.png", correct:"Italy", options:["Italy","France","Greece","Spain"]}
+];
+
+// Auth State Changed (Persistent Login)
+auth.onAuthStateChanged(user => {
+    if(user){
+        currentUserId = user.uid;
+        db.ref("users/" + currentUserId + "/score").get().then(snapshot=>{
+            if(snapshot.exists()) score = snapshot.val();
+            document.getElementById("score").innerText = score;
+            startQuiz();
+        });
+    } else {
+        document.getElementById("loginBox").style.display = "block";
+        document.getElementById("quizBox").style.display = "none";
+        document.getElementById("withdrawBox").style.display = "none";
+    }
+});
+
+// Registration
+function registerUser(){
+    let name=document.getElementById("name").value.trim();
+    let email=document.getElementById("email").value.trim();
+    let password=document.getElementById("password").value.trim();
+    if(!name||!email||!password){ alert("সব তথ্য পূরণ করুন!"); return;}
+    auth.createUserWithEmailAndPassword(email,password)
+    .then(userCredential=>{
+        currentUserId=userCredential.user.uid;
+        db.ref("users/"+currentUserId).set({name:name,email:email,score:0});
+    })
+    .catch(error=>alert(error.message));
+}
+
+// Login
+function loginUser(){
+    let email=document.getElementById("email").value.trim();
+    let password=document.getElementById("password").value.trim();
+    if(!email||!password){ alert("ইমেইল এবং পাসওয়ার্ড দিন!"); return;}
+    auth.signInWithEmailAndPassword(email,password)
+    .then(userCredential=>{
+        currentUserId=userCredential.user.uid;
+    })
+    .catch(error=>alert(error.message));
+}
+
+// Start Quiz
+function startQuiz(){
+    document.getElementById("loginBox").style.display="none";
+    document.getElementById("quizBox").style.display="block";
+    loadQuiz();
+}
+
+// Load Quiz
+function loadQuiz(){
+    const quiz=quizData[currentIndex];
+    document.getElementById("flag").src=quiz.flag;
+    const optionsDiv=document.getElementById("options");
+    optionsDiv.innerHTML="";
+    quiz.options.forEach(opt=>{
+        let btn=document.createElement("div");
+        btn.className="option";
+        btn.textContent=opt;
+        btn.onclick=()=>checkAnswer(opt);
+        optionsDiv.appendChild(btn);
+    });
+    document.getElementById("rewardButton").style.display=rewardReady?"block":"none";
+}
+
+// Check Answer
+function checkAnswer(selected){
+    const correct=quizData[currentIndex].correct;
+    if(selected===correct){
+        show_10034146();
+        adCounter++;
+        if(adCounter>=10){ 
+            rewardReady=true; 
+            adCounter=0; 
+            document.getElementById("rewardButton").style.display="block"; 
+        }
+    } else { alert("❌ ভুল উত্তর!"); }
+    currentIndex++;
+    if(currentIndex>=quizData.length) currentIndex=0;
+    loadQuiz();
+}
+
+// Claim Reward
+function claimReward(){
+    score+=70;
+    document.getElementById("score").innerText=score;
+    saveScore();
+    rewardReady=false;
+    document.getElementById("rewardButton").style.display="none";
+    alert("🎉 আপনি 70 পয়েন্ট পেয়েছেন!");
+}
+
+// Save Score
+function saveScore(){
+    if(currentUserId){
+        db.ref("users/"+currentUserId).update({score:score});
+        db.ref("flagQuizScores/"+currentUserId+"_"+Date.now()).set({score:score,time:new Date().toLocaleString()});
+    }
+}
+
+// Withdraw Navigation
+function goToWithdraw(){
+    document.getElementById("quizBox").style.display="none";
+    document.getElementById("withdrawBox").style.display="block";
+    document.getElementById("currentPoints").innerText=score;
+}
+function backToQuiz(){
+    document.getElementById("withdrawBox").style.display="none";
+    document.getElementById("quizBox").style.display="block";
+}
+
+// Withdraw Submit
+function submitWithdraw(){
+    const method=document.getElementById("method").value;
+    const amount=parseFloat(document.getElementById("amount").value.trim());
+    const phone=document.getElementById("phone").value.trim();
+    const pointsNeeded = amount * 100;
+
+    if(!method || !amount || !phone){
+      alert("সব তথ্য পূরণ করুন!");
+      return;
+    }
+
+    if(method === "bKash" || method === "Nagad"){
+      if(amount < 200){ alert("বিকাশ / নগদ: সর্বনিম্ন ২০০ টাকা।"); return; }
+    } else if(method === "Recharge"){
+      if(amount < 50){ alert("রিচার্জ: সর্বনিম্ন ৫০ টাকা।"); return; }
+    }
+
+    if(score < pointsNeeded){
+      alert("আপনার পয়েন্ট যথেষ্ট নেই! " + pointsNeeded + " পয়েন্ট দরকার।");
+      return;
+    }
+
+    const withdrawId="withdraw_"+Date.now();
+    firebase.database().ref("withdrawRequests/"+withdrawId).set({
+      userId: currentUserId,
+      method: method,
+      amount: amount,
+      phone: phone,
+      pointsUsed: pointsNeeded,
+      time: new Date().toLocaleString()
+    })
+    .then(()=>{
+      alert("🎉 Withdraw রিকোয়েস্ট জমা হয়েছে!");
+      score -= pointsNeeded;
+      document.getElementById("score").innerText = score;
+      backToQuiz();
+    })
+    .catch(err=>alert("ত্রুটি: "+err.message));
+}
+</script>
+
+</body>
+</html>
